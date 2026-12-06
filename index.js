@@ -166,7 +166,6 @@ async function processQueue() {
   const { col, label } = COMMANDS[type];
 
   try {
-try {
 
   if (
     chatId !== ALLOWED_GROUP_ID ||
