@@ -13,6 +13,40 @@ const GOOGLE_CREDENTIALS = process.env.GOOGLE_CREDENTIALS;
 const PORT = process.env.PORT || 3000;
 const BASE_URL = process.env.RENDER_EXTERNAL_URL;
 
+/* =======================
+   WHITELIST SECURITY
+======================= */
+
+const OWNER_ID = Number(process.env.OWNER_ID);
+const ALLOWED_GROUP_ID = Number(process.env.ALLOWED_GROUP_ID);
+const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET;
+
+const ALLOWED_USER_IDS = new Set(
+  (process.env.ALLOWED_USER_IDS || "")
+    .split(",")
+    .map(id => id.trim())
+    .filter(Boolean)
+    .map(Number)
+    .filter(id => Number.isSafeInteger(id) && id > 0)
+);
+
+function isAllowed(userId) {
+  return userId === OWNER_ID ||
+    ALLOWED_USER_IDS.has(userId);
+}
+
+if (
+  !Number.isSafeInteger(OWNER_ID) ||
+  OWNER_ID <= 0 ||
+  !Number.isSafeInteger(ALLOWED_GROUP_ID) ||
+  ALLOWED_GROUP_ID >= 0 ||
+  !WEBHOOK_SECRET ||
+  !/^[A-Za-z0-9_-]{1,256}$/.test(WEBHOOK_SECRET)
+) {
+  console.error("❌ ENV keamanan belum lengkap atau tidak valid");
+  process.exit(1);
+}
+
 const WEBHOOK_PATH = "/webhook";
 const SHEET_NAME = "db fresh";
 
@@ -37,6 +71,7 @@ const bot = new TelegramBot(BOT_TOKEN, { polling: false });
 
 await bot.setWebHook(`${BASE_URL}${WEBHOOK_PATH}`, {
   allowed_updates: ["message"],
+  secret_token: WEBHOOK_SECRET,
 });
 
 /* =======================
@@ -46,6 +81,14 @@ http.createServer((req, res) => {
   const parsed = url.parse(req.url, true);
 
   if (req.method === "POST" && parsed.pathname === WEBHOOK_PATH) {
+
+        if (
+      req.headers["x-telegram-bot-api-secret-token"] !== WEBHOOK_SECRET
+    ) {
+      res.writeHead(403);
+      res.end("Forbidden");
+      return;
+    }
     let body = "";
     req.on("data", c => (body += c));
    req.on("end", () => {
@@ -123,7 +166,26 @@ async function processQueue() {
   const { col, label } = COMMANDS[type];
 
   try {
-    await bot.sendMessage(chatId, "⏳ mana lagi?");
+try {
+
+  if (
+    chatId !== ALLOWED_GROUP_ID ||
+    !isAllowed(userId)
+  ) {
+    try {
+      await bot.sendMessage(
+        chatId,
+        "❌ Anda tidak memiliki izin."
+      );
+    } finally {
+      busy = false;
+      processQueue();
+    }
+
+    return;
+  }
+
+  await bot.sendMessage(chatId, "⏳ mana lagi?");
     await bot.sendMessage(userId, "📦 Paket jadi nihh...");
 
     // AMBIL DATA SHEET
@@ -222,40 +284,122 @@ async function processQueue() {
 /* =======================
    MESSAGE HANDLER
 ======================= */
-bot.on("message", msg => {
-  if (!msg.text) return;
 
-  const chatId = msg.chat.id;
-  const userId = msg.from.id;
+bot.on("message", async msg => {
+  try {
+    if (!msg.text || !msg.from) return;
+    if (msg.from.is_bot || msg.sender_chat) return;
 
-  if (msg.text === "/start") {
-    bot.sendMessage(chatId, "✅ Bot aktif. Gunakan:\n#vcardfresh JUMLAH\n#vcardfu JUMLAH\n#vcardfake JUMLAH");
-    return;
+    const chatId = msg.chat.id;
+    const userId = msg.from.id;
+    const text = msg.text.trim();
+
+    const reply = message =>
+      bot.sendMessage(chatId, message, {
+        reply_to_message_id: msg.message_id,
+        allow_sending_without_reply: true,
+      });
+
+    /* CEK ID SENDIRI */
+
+    if (/^\/id(?:@\w+)?$/i.test(text)) {
+      return await reply(
+        `👤 User ID: ${userId}\n` +
+        `💬 Chat ID: ${chatId}`
+      );
+    }
+
+    /* START BOT */
+
+    if (/^\/start(?:@\w+)?$/i.test(text)) {
+
+      if (!isAllowed(userId)) {
+        return await reply(
+          "❌ Anda tidak memiliki izin."
+        );
+      }
+
+      return await reply(
+        "✅ Bot aktif.\n\n" +
+        "Request hanya melalui grup resmi.\n\n" +
+        "#vcardfresh JUMLAH\n" +
+        "#vcardfu JUMLAH\n" +
+        "#vcardfake JUMLAH"
+      );
+    }
+
+    /* DETEKSI COMMAND */
+
+    const m = text.match(
+      /^#(vcardfresh|vcardfu|vcardfake)\s+(\d+)$/i
+    );
+
+    if (!m) return;
+
+    /* BLOKIR JAPRI DAN GRUP LAIN */
+
+    if (
+      !["group", "supergroup"].includes(msg.chat.type) ||
+      chatId !== ALLOWED_GROUP_ID
+    ) {
+      return await reply(
+        "❌ Anda tidak memiliki izin."
+      );
+    }
+
+    /* VALIDASI WHITELIST */
+
+    if (!isAllowed(userId)) {
+      return await reply(
+        "❌ Anda tidak memiliki izin."
+      );
+    }
+
+    /* VALIDASI JUMLAH */
+
+    const take = Number(m[2]);
+
+    if (
+      !Number.isSafeInteger(take) ||
+      take <= 0
+    ) {
+      return await reply(
+        "❌ Jumlah request tidak valid."
+      );
+    }
+
+    /* MASUK ANTRIAN */
+
+    queue.push({
+      chatId,
+      userId,
+      type: m[1].toLowerCase(),
+      take,
+    });
+
+    const pos = queue.length;
+
+    try {
+      await reply(
+        `📥 Request masuk.\n` +
+        `⏳ Posisi antrian: ${busy ? pos : 1}`
+      );
+    } finally {
+      processQueue();
+    }
+
+  } catch (e) {
+    console.error("❌ MESSAGE ERROR:", e);
   }
-
-  const m = msg.text.match(/^#(vcardfresh|vcardfu|vcardfake)\s+(\d+)/i);
-  if (!m) return;
-
-queue.push({
-  chatId,
-  userId,
-  type: m[1].toLowerCase(),
-  take: parseInt(m[2], 10),
 });
 
-// posisi antrian = queue.length (yang baru masuk dihitung)
-const pos = queue.length;
-
-bot.sendMessage(
-  chatId,
-  `📥 Request masuk.\n⏳ Posisi antrian: ${busy ? pos : 1}`
+console.log(
+  "🤖 BOT ACTIVE — WHITELIST SECURITY ENABLED"
 );
 
-processQueue();
-});
-
-console.log("🤖 BOT FINAL FIX — FILE PASTI TERKIRIM");
-
+console.log(
+  `🔐 Total whitelist: ${ALLOWED_USER_IDS.size}`
+);
 
 
 
