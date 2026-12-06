@@ -127,6 +127,34 @@ setInterval(() => {
 /* =======================
    UTIL
 ======================= */
+
+const MARVEL_NAMES = [
+  "Ironman", "Spiderman", "Thor", "Hulk",
+  "CaptainAmerica", "Thanos", "Loki", "Deadpool",
+  "Wolverine", "Venom", "Carnage", "BlackPanther",
+  "DoctorStrange", "Hawkeye", "BlackWidow",
+  "Antman", "Wasp", "Vision", "Ultron",
+  "ScarletWitch", "Falcon", "WinterSoldier",
+  "MoonKnight", "GhostRider", "Daredevil",
+  "Punisher", "Blade", "Groot", "Rocket",
+  "StarLord", "Gamora", "Drax", "Nebula",
+  "Mantis", "Magneto", "Cyclops", "Storm",
+  "Phoenix", "Mystique", "Beast", "Gambit",
+  "Rogue", "Colossus", "SilverSurfer",
+  "Galactus", "DoctorDoom", "RedSkull",
+  "Sandman", "Electro", "Mysterio"
+];
+
+function randomMarvelNames(count = 5) {
+  const names = [...MARVEL_NAMES];
+
+  for (let i = names.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [names[i], names[j]] = [names[j], names[i]];
+  }
+
+  return names.slice(0, count);
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const chunk = (arr, parts) => {
@@ -219,38 +247,45 @@ async function processQueue() {
     const remain = numbers.slice(take);
     const files = chunk(selected, 5); // SELALU 5 VCARD
 
-    // KIRIM VCARD (AMAN TANPA BACKTICK MULTILINE)
-    let globalIndex = 0;
+// KIRIM VCARD DENGAN LABEL MARVEL
+const marvelNames = randomMarvelNames(files.length);
 
-    for (let i = 0; i < files.length; i++) {
-      const vcardText = files[i]
-        .map(n => {
-          globalIndex++;
-          return [
-            "BEGIN:VCARD",
-            "VERSION:3.0",
-            `FN:${label}-${globalIndex}`,
-            `TEL;TYPE=CELL:${n}`,
-            "END:VCARD",
-          ].join("\n");
-        })
-        .join("\n");
+for (let i = 0; i < files.length; i++) {
+  const character = marvelNames[i];
 
-      const buffer = Buffer.from(vcardText, "utf8");
+  if (files[i].length === 0) continue;
 
-      await bot.sendDocument(
-        userId,
-        buffer,
-        {},
-        {
-          filename: `${label}_${i + 1}.vcf`,
-          contentType: "text/vcard",
-        }
-      );
+  const vcardText = files[i]
+    .map((n, index) => {
+      const number = String(index + 1).padStart(3, "0");
+      const contactName = `${character} ${number}`;
 
-      await sleep(1200);
+      return [
+        "BEGIN:VCARD",
+        "VERSION:3.0",
+        `FN:${contactName}`,
+        `N:${contactName};;;;`,
+        `TEL;TYPE=CELL:${n}`,
+        "END:VCARD",
+        ""
+      ].join("\r\n");
+    })
+    .join("");
+
+  const buffer = Buffer.from(vcardText, "utf8");
+
+  await bot.sendDocument(
+    userId,
+    buffer,
+    {},
+    {
+      filename: `${character}.vcf`,
+      contentType: "text/vcard",
     }
+  );
 
+  await sleep(1200);
+}
     // UPDATE SHEET (CLEAR SESUAI DATA KEBACA, BUKAN take)
     const lastRow = (res.data.values || []).length;
 
