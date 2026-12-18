@@ -69,10 +69,6 @@ const sheets = google.sheets({ version: "v4", auth });
 ======================= */
 const bot = new TelegramBot(BOT_TOKEN, { polling: false });
 
-await bot.setWebHook(`${BASE_URL}${WEBHOOK_PATH}`, {
-  allowed_updates: ["message"],
-  secret_token: WEBHOOK_SECRET,
-});
 
 /* =======================
    HTTP SERVER
@@ -111,7 +107,21 @@ http.createServer((req, res) => {
   } else {
     res.end("Bot running");
   }
-}).listen(PORT);
+}).listen(Number(PORT), "0.0.0.0", async () => {
+  console.log(`✅ HTTP Server running on port ${PORT}`);
+
+  try {
+    await bot.setWebHook(`${BASE_URL}${WEBHOOK_PATH}`, {
+      allowed_updates: ["message"],
+      secret_token: WEBHOOK_SECRET,
+    });
+
+    console.log("✅ Telegram Webhook berhasil dipasang");
+  } catch (e) {
+    console.error("❌ Webhook gagal:", e.code || "UNKNOWN");
+    process.exit(1);
+  }
+});
 
 function keepAliveLog() {
   console.log("🟢 Bot vcard masih hidup:", new Date().toLocaleString("id-ID"));
